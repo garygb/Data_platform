@@ -12,6 +12,8 @@ from config.settings import TRIP_THRESHOLDS, BATCH_SIZE
 from datetime import datetime
 from tqdm import tqdm
 import numpy as np
+import psycopg2
+from psycopg2.extensions import adapt
 from pathlib import Path
 
 
@@ -65,7 +67,7 @@ def is_valid_trip(duration: int, distance: float, point_count: int) -> tuple:
         density_score = min(point_count / expected_points, 1.0)
         quality_score *= 0.5 + 0.5 * density_score
 
-    return True, round(quality_score, 2)
+    return True, float(round(quality_score, 2))
 
 
 def process_trip_batch(trips_data: list) -> tuple:
@@ -98,11 +100,13 @@ def process_trip_batch(trips_data: list) -> tuple:
         distance = calculate_trip_distance(lons, lats)
         is_valid, quality_score = is_valid_trip(duration, distance, point_count)
 
+        road_ids_str = '{' + ','.join(str(int(r)) for r in roads) + '}' if roads else None
+
         trip_detail = (
             ods_id, devid, data_date, start_time, end_time,
-            duration, round(distance, 2), point_count,
-            lons[0], lats[0], lons[-1], lats[-1],
-            len(roads) if roads else 0, roads,
+            duration, float(round(distance, 2)), point_count,
+            float(lons[0]), float(lats[0]), float(lons[-1]), float(lats[-1]),
+            len(roads) if roads else 0, road_ids_str,
             is_valid, quality_score
         )
         trip_details.append(trip_detail)
@@ -114,9 +118,9 @@ def process_trip_batch(trips_data: list) -> tuple:
             heading = headings[i] if headings and i < len(headings) else None
 
             trip_points.append((
-                ods_id, i + 1, lons[i], lats[i],
+                ods_id, i + 1, float(lons[i]), float(lats[i]),
                 record_time, road_id,
-                round(frac, 5) if frac else None, heading
+                round(float(frac), 5) if frac else None, heading
             ))
 
     return trip_details, trip_points
@@ -139,7 +143,7 @@ def load_dwd_trip_detail():
             trip_duration, trip_distance, point_count,
             start_lon, start_lat, end_lon, end_lat,
             road_count, road_ids, is_valid, quality_score
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::INTEGER[], %s, %s)
     """
 
     with get_connection() as conn:
@@ -231,12 +235,12 @@ def load_dwd_trip_point():
 
                     for i in range(len(lons)):
                         record_time = datetime.fromtimestamp(tms[i])
-                        road_id = roads[i] if roads and i < len(roads) else None
-                        frac = round(fracs[i], 5) if fracs and i < len(fracs) else None
+                        road_id = int(roads[i]) if roads and i < len(roads) else None
+                        frac = round(float(fracs[i]), 5) if fracs and i < len(fracs) else None
                         heading = headings[i] if headings and i < len(headings) else None
 
                         points_batch.append((
-                            trip_id, i + 1, lons[i], lats[i],
+                            trip_id, i + 1, float(lons[i]), float(lats[i]),
                             record_time, road_id, frac, heading
                         ))
 
