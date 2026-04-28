@@ -15,7 +15,8 @@ from config.settings import DB_CONFIG, SCHEMA_CONFIG
 @contextmanager
 def get_connection():
     """获取数据库连接的上下文管理器"""
-    conn = psycopg2.connect(**DB_CONFIG)
+    config = {**DB_CONFIG, 'connect_timeout': 30}
+    conn = psycopg2.connect(**config)
     conn.autocommit = False
     try:
         yield conn

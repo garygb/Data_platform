@@ -10,7 +10,7 @@
 > 从 `public.trips` 直接迁移，保持原始格式（TEXT 类型），不做清洗转换。
 > 数据来源于哈尔滨出租车 GPS 轨迹，经 Julia 管道（`mapmatch.jl`）完成地图匹配后以 JLD2 格式存储，再导入 PostgreSQL。
 
-### 1.1 ods.trips_raw
+### 1.1 ods.trips_raw（1,199,531 行）
 
 #### 字段定义
 
@@ -138,7 +138,7 @@ END
 
 > 对 ODS 原始数据进行解析、清洗、类型转换和质量校验，产出规范化的明细数据。
 
-### 2.1 dw.trip_detail — 行程明细表
+### 2.1 dw.trip_detail — 行程明细表（1,199,531 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -258,7 +258,7 @@ def is_valid_trip(duration, distance, point_count):
 
 **索引**：`ods_id`, `devid`, `data_date`, `trip_start_time`
 
-### 2.2 dw.trip_point — 轨迹点明细表
+### 2.2 dw.trip_point — 轨迹点明细表（44,930,449 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -276,7 +276,7 @@ def is_valid_trip(duration, distance, point_count):
 
 **索引**：`trip_id`, `road_id`, GIST(`geom`)
 
-### 2.3 dw.road_flow_hourly — 道路小时流量表
+### 2.3 dw.road_flow_hourly — 道路小时流量表（1,324,087 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -293,7 +293,7 @@ def is_valid_trip(duration, distance, point_count):
 
 **唯一约束**：`(road_id, data_date, hour_no)`
 
-### 2.4 dw.vehicle_daily — 车辆日汇总表
+### 2.4 dw.vehicle_daily — 车辆日汇总表（55,262 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -317,7 +317,7 @@ def is_valid_trip(duration, distance, point_count):
 
 > 在 DW 明细基础上进行维度建模、标签化、聚合，产出宽表和标签表。
 
-### 3.1 tdm.vehicle_profile — 车辆画像表
+### 3.1 tdm.vehicle_profile — 车辆画像表（12,472 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -343,7 +343,7 @@ def is_valid_trip(duration, distance, point_count):
 
 **活跃等级规则**：≥50次 → `high`，≥20次 → `medium`，否则 → `low`
 
-### 3.2 tdm.trip_label — 行程标签表
+### 3.2 tdm.trip_label — 行程标签表（1,180,638 行）
 
 | 字段 | 类型 | 含义 | 取值 / 示例 |
 |------|------|------|------|
@@ -363,7 +363,7 @@ def is_valid_trip(duration, distance, point_count):
 | `speed_pattern` | VARCHAR(20) | 速度模式 | `fast`(>12m/s) / `normal`(5~12m/s) / `slow`(<5m/s) |
 | `etl_time` | TIMESTAMP | ETL 加载时间 | `2025-04-27 10:52:00` |
 
-### 3.3 tdm.grid_feature — 网格特征表
+### 3.3 tdm.grid_feature — 网格特征表（522 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -390,7 +390,7 @@ def is_valid_trip(duration, distance, point_count):
 - `transport`：热度≥0.2 且 上客+下客≥20
 - `mixed`：热度≥0.1
 
-### 3.4 tdm.grid_flow — 网格流量表
+### 3.4 tdm.grid_flow — 网格流量表（46,780 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -413,7 +413,7 @@ def is_valid_trip(duration, distance, point_count):
 
 > 面向业务应用的高度聚合指标，直接支撑可视化与分析场景。
 
-### 4.1 ads.traffic_index — 交通拥堵指数表
+### 4.1 ads.traffic_index — 交通拥堵指数表（120 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -433,7 +433,7 @@ def is_valid_trip(duration, distance, point_count):
 
 **拥堵指数公式**：`(自由流速度 - 实际速度) / 自由流速度 × 10`，自由流速度取 15 m/s
 
-### 4.2 ads.travel_time_stats — 行驶时间统计表
+### 4.2 ads.travel_time_stats — 行驶时间统计表（1,324,087 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -454,7 +454,7 @@ def is_valid_trip(duration, distance, point_count):
 
 **预测方法**：对同一道路+同一小时，取多日平均值（需≥3个样本）
 
-### 4.3 ads.hotspot_analysis — 热点区域分析表
+### 4.3 ads.hotspot_analysis — 热点区域分析表（2,257 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -477,7 +477,7 @@ def is_valid_trip(duration, distance, point_count):
 
 **热点类型规则**：上客>下客×2 → `pickup`，下客>上客×2 → `dropoff`，否则 → `mixed`
 
-### 4.4 ads.daily_report — 运营日报表
+### 4.4 ads.daily_report — 运营日报表（5 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|
@@ -499,7 +499,7 @@ def is_valid_trip(duration, distance, point_count):
 | `avg_quality_score` | DECIMAL(3,2) | 平均数据质量评分 | `0.78` |
 | `etl_time` | TIMESTAMP | ETL 加载时间 | `2025-04-27 11:08:00` |
 
-### 4.5 ads.vehicle_ranking — 车辆排行榜
+### 4.5 ads.vehicle_ranking — 车辆排行榜（55,262 行）
 
 | 字段 | 类型 | 含义 | 示例 |
 |------|------|------|------|

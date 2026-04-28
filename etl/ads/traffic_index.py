@@ -76,10 +76,15 @@ def build_traffic_index():
 
 
 def build_travel_time_stats():
-    """Build travel time statistics"""
+    """Build travel time statistics, batched by date with retry"""
     print("\nBuilding travel time stats...")
 
     execute_sql("TRUNCATE TABLE ads.travel_time_stats RESTART IDENTITY", fetch=False)
+
+    dates = [row[0] for row in execute_sql("SELECT DISTINCT data_date FROM dw.trip_detail WHERE is_valid = TRUE ORDER BY data_date")]
+    print(f"  Dates to process: {len(dates)}")
+
+    import time
 
     insert_sql = """
         INSERT INTO ads.travel_time_stats (data_date, hour_no, road_id, avg_travel_time, min_travel_time, max_travel_time, std_travel_time, sample_count)
@@ -94,11 +99,23 @@ def build_travel_time_stats():
             COUNT(DISTINCT dt.trip_id) as sample_count
         FROM dw.trip_point dp
         JOIN dw.trip_detail dt ON dp.trip_id = dt.trip_id
-        WHERE dt.is_valid = TRUE AND dp.road_id IS NOT NULL
+        WHERE dt.is_valid = TRUE AND dp.road_id IS NOT NULL AND dt.data_date = %s
         GROUP BY dt.data_date, EXTRACT(HOUR FROM dp.record_time), dp.road_id
     """
 
-    execute_sql(insert_sql, fetch=False)
+    for d in dates:
+        for attempt in range(3):
+            try:
+                execute_sql(insert_sql, (d,), fetch=False)
+                print(f"  Processed: {d}")
+                break
+            except Exception as e:
+                print(f"  Failed ({attempt+1}/3) for {d}: {e}")
+                if attempt < 2:
+                    print(f"  Waiting 30s before retry...")
+                    time.sleep(30)
+
+        time.sleep(10)
 
     count = get_table_count('ads.travel_time_stats')
     print(f"  ads.travel_time_stats loaded: {count:,} records")

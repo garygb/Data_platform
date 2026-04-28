@@ -54,14 +54,13 @@ def build_daily_report():
         ),
         grid_stats AS (
             SELECT
-                dt.data_date,
+                data_date,
                 COUNT(DISTINCT
-                    FLOOR((dp.lon - 126.50) / 0.01)::int * 100 + FLOOR((dp.lat - 45.65) / 0.01)::int
+                    FLOOR((start_lon - 126.50) / 0.01)::int * 100 + FLOOR((start_lat - 45.65) / 0.01)::int
                 ) as active_grids
-            FROM dw.trip_point dp
-            JOIN dw.trip_detail dt ON dp.trip_id = dt.trip_id
-            WHERE dt.is_valid = TRUE
-            GROUP BY dt.data_date
+            FROM dw.trip_detail
+            WHERE is_valid = TRUE
+            GROUP BY data_date
         )
         SELECT
             ts.data_date,
@@ -87,7 +86,7 @@ def build_daily_report():
     execute_sql(insert_sql, fetch=False)
 
     count = get_table_count('ads.daily_report')
-    print(f"  ✅ 运营日报表构建完成: {count:,} 条")
+    print(f"  daily_report loaded: {count:,} records")
 
     return True
 
@@ -121,7 +120,7 @@ def build_vehicle_ranking():
     execute_sql(insert_sql, fetch=False)
 
     count = get_table_count('ads.vehicle_ranking')
-    print(f"  ✅ 车辆排行榜构建完成: {count:,} 条")
+    print(f"  vehicle_ranking loaded: {count:,} records")
 
     return True
 

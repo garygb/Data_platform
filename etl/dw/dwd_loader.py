@@ -378,6 +378,93 @@ def verify_dw_layer():
     return True
 
 
+def repair_trip_point(start_trip_id: int = 740000):
+    """Repair trip_point by loading points for trips with trip_id > start_trip_id"""
+    print(f"\nRepairing dw.trip_point (trip_id > {start_trip_id:,})...")
+
+    trip_map_sql = f"SELECT trip_id, ods_id FROM dw.trip_detail WHERE is_valid = TRUE AND trip_id > {start_trip_id}"
+    trip_map = {row[1]: row[0] for row in execute_sql(trip_map_sql)}
+    print(f"  Trips to repair: {len(trip_map):,}")
+
+    if not trip_map:
+        print("  No missing trips found, nothing to repair.")
+        return
+
+    point_insert_sql = """
+        INSERT INTO dw.trip_point (trip_id, seq_no, lon, lat, record_time, road_id, frac, heading)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+    """
+
+    total = get_table_count('ods.trips_raw')
+    offset = 0
+    processed = 0
+    point_count = 0
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            while offset < total:
+                fetch_sql = f"""
+                    SELECT id, lon, lat, tms, roads, frac, route_heading
+                    FROM ods.trips_raw
+                    ORDER BY id
+                    LIMIT {BATCH_SIZE} OFFSET {offset}
+                """
+                cur.execute(fetch_sql)
+                batch_data = cur.fetchall()
+
+                if not batch_data:
+                    break
+
+                points_batch = []
+
+                for row in batch_data:
+                    ods_id = row[0]
+                    if ods_id not in trip_map:
+                        continue
+
+                    trip_id = trip_map[ods_id]
+                    lons = parse_julia_array(row[1])
+                    lats = parse_julia_array(row[2])
+                    tms = parse_julia_array(row[3])
+                    roads = parse_julia_array(row[4])
+                    fracs = parse_julia_array(row[5])
+                    headings = parse_julia_array(row[6])
+
+                    if not lons:
+                        continue
+
+                    for i in range(len(lons)):
+                        record_time = datetime.fromtimestamp(tms[i])
+                        road_id = int(roads[i]) if roads and i < len(roads) else None
+                        frac = round(float(fracs[i]), 5) if fracs and i < len(fracs) else None
+                        heading = headings[i] if headings and i < len(headings) else None
+
+                        points_batch.append((
+                            trip_id, i + 1, float(lons[i]), float(lats[i]),
+                            record_time, road_id, frac, heading
+                        ))
+
+                if points_batch:
+                    from psycopg2.extras import execute_batch
+                    execute_batch(cur, point_insert_sql, points_batch, page_size=1000)
+                    point_count += len(points_batch)
+
+                conn.commit()
+                processed += len(batch_data)
+                offset += BATCH_SIZE
+
+                if processed % 50000 == 0:
+                    print(f"  Processed: {processed:,} trips, {point_count:,} points inserted")
+
+    print(f"  Repair complete: {point_count:,} points inserted for {len(trip_map):,} trips")
+
+    missing = execute_sql("""
+        SELECT COUNT(*) FROM dw.trip_detail dt
+        LEFT JOIN (SELECT trip_id, COUNT(*) AS cnt FROM dw.trip_point GROUP BY trip_id) tp ON dt.trip_id = tp.trip_id
+        WHERE dt.is_valid = TRUE AND (tp.cnt IS NULL OR tp.cnt < dt.point_count)
+    """)[0][0]
+    print(f"  Remaining missing trips: {missing:,}")
+
+
 if __name__ == "__main__":
-    load_dw_layer()
-    verify_dw_layer()
+    repair_trip_point(740000)

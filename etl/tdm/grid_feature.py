@@ -154,37 +154,72 @@ def update_grid_type():
 
 
 def build_grid_flow():
-    """Build grid flow labels"""
+    """Build grid flow labels using two-step approach to avoid heavy 3-table JOIN"""
     print("\nBuilding grid flow...")
 
     execute_sql("TRUNCATE TABLE tdm.grid_flow RESTART IDENTITY", fetch=False)
 
-    insert_sql = """
-        INSERT INTO tdm.grid_flow (grid_id, data_date, hour_no, pickup_count, dropoff_count, pass_count, unique_vehicles, time_period)
-        SELECT
-            gf.grid_id,
-            dt.data_date,
-            EXTRACT(HOUR FROM dp.record_time)::int as hour_no,
-            SUM(CASE WHEN dp.seq_no = 1 THEN 1 ELSE 0 END) as pickup_count,
-            SUM(CASE WHEN dp.seq_no = dt.point_count THEN 1 ELSE 0 END) as dropoff_count,
-            SUM(CASE WHEN dp.seq_no > 1 AND dp.seq_no < dt.point_count THEN 1 ELSE 0 END) as pass_count,
-            COUNT(DISTINCT dt.devid) as unique_vehicles,
-            CASE
-                WHEN EXTRACT(HOUR FROM dp.record_time) BETWEEN 7 AND 8 THEN 'morning_peak'
-                WHEN EXTRACT(HOUR FROM dp.record_time) BETWEEN 17 AND 18 THEN 'evening_peak'
-                WHEN EXTRACT(HOUR FROM dp.record_time) >= 22 OR EXTRACT(HOUR FROM dp.record_time) < 6 THEN 'night'
-                ELSE 'off_peak'
-            END as time_period
-        FROM dw.trip_point dp
-        JOIN dw.trip_detail dt ON dp.trip_id = dt.trip_id
-        JOIN tdm.grid_feature gf ON
-            dp.lon >= gf.min_lon AND dp.lon < gf.max_lon AND
-            dp.lat >= gf.min_lat AND dp.lat < gf.max_lat
-        WHERE dt.is_valid = TRUE
-        GROUP BY gf.grid_id, dt.data_date, EXTRACT(HOUR FROM dp.record_time)
-    """
+    dates = [row[0] for row in execute_sql("SELECT DISTINCT data_date FROM dw.trip_detail WHERE is_valid = TRUE ORDER BY data_date")]
+    print(f"  Dates to process: {len(dates)}")
 
-    execute_sql(insert_sql, fetch=False)
+    # Skip dates already processed
+    existing = {row[0] for row in execute_sql("SELECT DISTINCT data_date FROM tdm.grid_flow")}
+    if existing:
+        print(f"  Already processed: {len(existing)} dates, skipping")
+
+    import time
+
+    for d in dates:
+        if d in existing:
+            continue
+
+        insert_sql = """
+            INSERT INTO tdm.grid_flow (grid_id, data_date, hour_no, pickup_count, dropoff_count, pass_count, unique_vehicles, time_period)
+            SELECT
+                gf.grid_id,
+                agg.data_date,
+                agg.hour_no,
+                agg.pickup_count,
+                agg.dropoff_count,
+                agg.pass_count,
+                agg.unique_vehicles,
+                agg.time_period
+            FROM (
+                SELECT
+                    FLOOR((dp.lon - 126.50) / 0.01)::int as grid_lon,
+                    FLOOR((dp.lat - 45.65) / 0.01)::int as grid_lat,
+                    dt.data_date,
+                    EXTRACT(HOUR FROM dp.record_time)::int as hour_no,
+                    SUM(CASE WHEN dp.seq_no = 1 THEN 1 ELSE 0 END) as pickup_count,
+                    SUM(CASE WHEN dp.seq_no = dt.point_count THEN 1 ELSE 0 END) as dropoff_count,
+                    SUM(CASE WHEN dp.seq_no > 1 AND dp.seq_no < dt.point_count THEN 1 ELSE 0 END) as pass_count,
+                    COUNT(DISTINCT dt.devid) as unique_vehicles,
+                    CASE
+                        WHEN EXTRACT(HOUR FROM dp.record_time) BETWEEN 7 AND 8 THEN 'morning_peak'
+                        WHEN EXTRACT(HOUR FROM dp.record_time) BETWEEN 17 AND 18 THEN 'evening_peak'
+                        WHEN EXTRACT(HOUR FROM dp.record_time) >= 22 OR EXTRACT(HOUR FROM dp.record_time) < 6 THEN 'night'
+                        ELSE 'off_peak'
+                    END as time_period
+                FROM dw.trip_point dp
+                JOIN dw.trip_detail dt ON dp.trip_id = dt.trip_id
+                WHERE dt.is_valid = TRUE AND dt.data_date = %s
+                GROUP BY grid_lon, grid_lat, dt.data_date, EXTRACT(HOUR FROM dp.record_time)
+            ) agg
+            JOIN tdm.grid_feature gf ON gf.grid_lon = agg.grid_lon AND gf.grid_lat = agg.grid_lat
+        """
+
+        for attempt in range(3):
+            try:
+                execute_sql(insert_sql, (d,), fetch=False)
+                print(f"  Processed: {d}")
+                break
+            except Exception as e:
+                print(f"  Failed ({attempt+1}/3) for {d}: {e}")
+                if attempt < 2:
+                    print(f"  Waiting 30s before retry...")
+                    time.sleep(30)
+
+        time.sleep(10)  # Cool down between dates
 
     count = get_table_count('tdm.grid_flow')
     print(f"  tdm.grid_flow loaded: {count:,} records")

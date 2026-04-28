@@ -63,7 +63,6 @@ def build_vehicle_profile():
         grid_stats AS (
             SELECT
                 devid,
-                MODE() WITHIN GROUP (ORDER BY grid_id) as main_grid_id,
                 COUNT(DISTINCT grid_id) as coverage_grids,
                 COUNT(DISTINCT CASE WHEN is_hotspot THEN grid_id END) as hotspot_count
             FROM (
@@ -86,6 +85,17 @@ def build_vehicle_profile():
                 FROM vehicle_grids
             ) all_grids
             GROUP BY devid
+        ),
+        main_grid AS (
+            SELECT DISTINCT ON (devid)
+                devid, grid_id as main_grid_id
+            FROM (
+                SELECT devid, start_grid as grid_id FROM vehicle_grids
+                UNION ALL
+                SELECT devid, end_grid as grid_id FROM vehicle_grids
+            ) all_points
+            GROUP BY devid, grid_id
+            ORDER BY devid, COUNT(*) DESC, grid_id
         )
         SELECT
             vs.devid,
@@ -108,7 +118,7 @@ def build_vehicle_profile():
                 THEN ROUND((vs.night_trips::decimal / vs.total_trips)::numeric, 3)
                 ELSE 0
             END,
-            gs.main_grid_id,
+            mg.main_grid_id,
             COALESCE(gs.hotspot_count, 0),
             COALESCE(gs.coverage_grids, 0),
             ROUND(LEAST(1.0,
@@ -133,6 +143,7 @@ def build_vehicle_profile():
             )::numeric, 2) as reliability_score
         FROM vehicle_stats vs
         LEFT JOIN grid_stats gs ON vs.devid = gs.devid
+        LEFT JOIN main_grid mg ON vs.devid = mg.devid
     """
 
     execute_sql(insert_sql, fetch=False)
